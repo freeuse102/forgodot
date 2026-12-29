@@ -211,16 +211,20 @@ static func add_lantern(
 	var bulb_mat := TextureFactory.get_solid(color, 0.2, 0.0, color, 2.6)
 
 	if hanging_len > 0.05:
-		add_cylinder(grp, 0.015, hanging_len, Vector3(0, hanging_len * 0.5, 0), metal_mat, false, Vector3.ZERO, 6)
-	add_cylinder(grp, 0.14, 0.06, Vector3(0, 0.08, 0), metal_mat, false, Vector3.ZERO, 8)
-	add_cylinder(grp, 0.075, 0.18, Vector3(0, -0.04, 0), bulb_mat, false, Vector3.ZERO, 8)
+		add_cylinder(grp, 0.012, hanging_len, Vector3(0, hanging_len * 0.5 + 0.14, 0), metal_mat, false, Vector3.ZERO, 6)
+	var lmesh := ModelLibrary.spawn_prop(grp, "res://assets/models/ph/lantern.glb", Vector3(0, -0.14, 0), 0.34, Vector3.ZERO, 0.0, false, false, true)
+	if lmesh == null:
+		add_cylinder(grp, 0.14, 0.06, Vector3(0, 0.08, 0), metal_mat, false, Vector3.ZERO, 8)
+		add_cylinder(grp, 0.075, 0.18, Vector3(0, -0.04, 0), bulb_mat, false, Vector3.ZERO, 8)
+	else:
+		add_cylinder(grp, 0.045, 0.10, Vector3(0, -0.15, 0), bulb_mat, false, Vector3.ZERO, 8)
 
 	var light := FlickeringLight.new()
 	light.position = Vector3(0, -0.18, 0)
 	light.light_color = color
 	light.light_energy = energy
 	light.omni_range = range_m
-	light.omni_attenuation = 1.5
+	light.omni_attenuation = 1.45
 	light.shadow_enabled = cast_shadow
 	light.base_energy = energy
 	grp.add_child(light)

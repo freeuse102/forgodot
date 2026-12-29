@@ -1,7 +1,7 @@
 class_name PickupItem
 extends Interactable
 
-## Collectible tool, key, weapon, battery, decoy, or story note with subtle bob/glow glint.
+## Collectible CC0 GLB tool, key, weapon, supply, or story note with gentle hover/rotation.
 
 @export var item_id: String = ""
 @export var note_id: String = ""
@@ -35,24 +35,27 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if _visual:
-		_t += delta * 2.4
-		_visual.position.y = _base_y + sin(_t) * 0.035
-		_visual.rotation.y += delta * 0.65
+		_t += delta * 2.1
+		_visual.position.y = _base_y + sin(_t) * 0.028
+		_visual.rotation.y += delta * 0.55
 
 
 func interact(_player: Node) -> void:
 	if is_note:
-		AudioManager.play_sfx("pickup", -5.0, 0.92)
+		AudioManager.play_sfx("note_pickup", -4.0, randf_range(0.95, 1.06))
 		GameState.collect_note(note_id)
 		var notes := StoryData.get_notes()
 		if notes.has(note_id):
 			var info: Dictionary = notes[note_id]
-			GameState.subtitle_requested.emit(str(info["title"]), str(info["body"]), 8.5)
+			GameState.subtitle_requested.emit(str(info["title"]), str(info["body"]), 9.0)
 		queue_free()
 		return
 
 	if GameState.add_item(item_id):
-		AudioManager.play_sfx("pickup", -4.0, randf_range(0.95, 1.12))
+		if "key" in item_id:
+			AudioManager.play_sfx("pickup", -3.0, randf_range(0.95, 1.12))
+		else:
+			AudioManager.play_sfx("metal_hit", -12.0, randf_range(1.15, 1.35))
 		GameState.toast_requested.emit("Mila: %s — %s" % [StoryData.get_item_name(item_id), StoryData.get_item_hint(item_id)])
 		emit_sound(global_position, 5.5, "pickup")
 		queue_free()

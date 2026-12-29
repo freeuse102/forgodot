@@ -1,9 +1,27 @@
 class_name TextureFactory
 extends RefCounted
 
-## Caches PBR StandardMaterial3D instances built from generated seamless PNG textures.
+## Caches PBR StandardMaterial3D instances preferring scanned CC0 Poly Haven 1k textures
+## (diffuse + normal_gl + roughness) and falling back cleanly to generated seamless PNGs.
 
 static var _cache: Dictionary = {}
+
+const PH_MAP := {
+	"wood_floor_dark": "ph_wood_floor",
+	"wood_floor_warm": "ph_wood_floor",
+	"wood_wall_old": "ph_wood_dark",
+	"wood_door": "ph_wood_dark",
+	"wallpaper_dining": "ph_plaster_damaged",
+	"wallpaper_guest": "ph_plaster_blue",
+	"wallpaper_master": "ph_plaster_damaged",
+	"wallpaper_kitchen": "ph_plaster_damaged",
+	"stone_basement": "ph_stone_wall",
+	"concrete_floor": "ph_concrete",
+	"carpet_royal": "ph_carpet",
+	"yard_ground": "ph_yard_mud",
+	"rusted_metal": "ph_metal_rust",
+	"plaster_old": "ph_plaster_damaged",
+}
 
 
 static func get_pbr(
@@ -12,7 +30,7 @@ static func get_pbr(
 	roughness: float = 0.85,
 	metallic: float = 0.0,
 	tint: Color = Color.WHITE,
-	normal_strength: float = 1.15
+	normal_strength: float = 1.25
 ) -> StandardMaterial3D:
 	var key := "%s_%s_%0.2f_%0.2f_%s_%0.2f" % [tex_name, str(uv_scale), roughness, metallic, tint.to_html(), normal_strength]
 	if _cache.has(key):
@@ -25,15 +43,32 @@ static func get_pbr(
 	mat.uv1_scale = uv_scale
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
-	var albedo_path := "res://assets/textures/%s.png" % tex_name
-	if ResourceLoader.exists(albedo_path):
-		mat.albedo_texture = load(albedo_path)
+	var loaded_ph := false
+	if PH_MAP.has(tex_name):
+		var ph_id: String = PH_MAP[tex_name]
+		var diff_path := "res://assets/textures/ph/%s_diff.jpg" % ph_id
+		if ResourceLoader.exists(diff_path):
+			mat.albedo_texture = load(diff_path)
+			loaded_ph = true
+			var nor_path := "res://assets/textures/ph/%s_nor.jpg" % ph_id
+			if ResourceLoader.exists(nor_path):
+				mat.normal_enabled = true
+				mat.normal_texture = load(nor_path)
+				mat.normal_scale = normal_strength
+			var rough_path := "res://assets/textures/ph/%s_rough.jpg" % ph_id
+			if ResourceLoader.exists(rough_path):
+				mat.roughness_texture = load(rough_path)
+				mat.roughness = 1.0
 
-	var normal_path := "res://assets/textures/%s_normal.png" % tex_name
-	if ResourceLoader.exists(normal_path):
-		mat.normal_enabled = true
-		mat.normal_texture = load(normal_path)
-		mat.normal_scale = normal_strength
+	if not loaded_ph:
+		var albedo_path := "res://assets/textures/%s.png" % tex_name
+		if ResourceLoader.exists(albedo_path):
+			mat.albedo_texture = load(albedo_path)
+		var normal_path := "res://assets/textures/%s_normal.png" % tex_name
+		if ResourceLoader.exists(normal_path):
+			mat.normal_enabled = true
+			mat.normal_texture = load(normal_path)
+			mat.normal_scale = normal_strength
 
 	_cache[key] = mat
 	return mat

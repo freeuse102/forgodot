@@ -1,9 +1,8 @@
 class_name MobileHUD
 extends CanvasLayer
 
-## Full Android touch HUD: floating joystick, right-side swipe look, action buttons,
-## inventory hotbar, Hindi/Hinglish subtitles, notes diary, keypad modal, pause menu,
-## cutscene skip button, and horror post-process overlay shader.
+## Full Android touch HUD + cinema letterbox bars + blackout night card +
+## eyelid wakeup blink controls + horror shader post-process.
 
 signal skip_cutscene_pressed()
 signal restart_pressed()
@@ -16,9 +15,17 @@ var _damage_flash: float = 0.0
 var _danger: float = 0.0
 var _hide_mask_target: float = 0.0
 var _hide_mask_cur: float = 0.0
+var _blackout: float = 0.0
+var _blink_close: float = 0.0
+var _dizzy: float = 0.0
 
 var _hud_root: Control
 var _cutscene_bar: Control
+var _letter_top: ColorRect
+var _letter_bot: ColorRect
+var _night_card: Control
+var _night_card_title: Label
+var _night_card_sub: Label
 var _subtitle_panel: PanelContainer
 var _subtitle_speaker: Label
 var _subtitle_text: Label
@@ -46,6 +53,7 @@ var _sprint_btn: Button
 func _ready() -> void:
 	layer = 10
 	_build_overlay()
+	_build_letterbox_and_night_card()
 	_build_look_zone()
 	_build_gameplay_hud()
 	_build_subtitles_and_toast()
@@ -75,6 +83,35 @@ func set_cutscene_mode(active: bool) -> void:
 	_hud_root.visible = not active
 	_cutscene_bar.visible = active
 	_crosshair.visible = not active
+	if active:
+		_prompt_btn.visible = false
+
+
+func set_letterbox(active: bool) -> void:
+	_letter_top.visible = active
+	_letter_bot.visible = active
+
+
+func set_blackout(v: float) -> void:
+	_blackout = clampf(v, 0.0, 1.0)
+
+
+func set_blink(v: float) -> void:
+	_blink_close = clampf(v, 0.0, 1.0)
+
+
+func set_dizzy(v: float) -> void:
+	_dizzy = clampf(v, 0.0, 1.0)
+
+
+func show_night_card(title: String, sub: String) -> void:
+	_night_card_title.text = title
+	_night_card_sub.text = sub
+	_night_card.visible = true
+
+
+func hide_night_card() -> void:
+	_night_card.visible = false
 
 
 func set_danger(danger: float) -> void:
@@ -84,6 +121,11 @@ func set_danger(danger: float) -> void:
 func show_end_screen(title: String, desc: String) -> void:
 	_hud_root.visible = false
 	_cutscene_bar.visible = false
+	_night_card.visible = false
+	set_letterbox(false)
+	set_blackout(0.0)
+	set_blink(0.0)
+	set_dizzy(0.0)
 	_end_title.text = title
 	_end_desc.text = desc
 	_end_panel.visible = true
@@ -100,13 +142,16 @@ func _process(delta: float) -> void:
 		if _toast_timer <= 0.0:
 			_toast_label.visible = false
 
-	_damage_flash = maxf(0.0, _damage_flash - delta * 2.2)
+	_damage_flash = maxf(0.0, _damage_flash - delta * 2.0)
 	_hide_mask_cur = lerpf(_hide_mask_cur, _hide_mask_target, delta * 8.0)
 
 	if _overlay_mat:
 		_overlay_mat.set_shader_parameter("danger_pulse", _danger)
 		_overlay_mat.set_shader_parameter("damage_flash", _damage_flash)
 		_overlay_mat.set_shader_parameter("hide_mask", _hide_mask_cur)
+		_overlay_mat.set_shader_parameter("blackout", _blackout)
+		_overlay_mat.set_shader_parameter("blink_close", _blink_close)
+		_overlay_mat.set_shader_parameter("dizzy_amount", _dizzy)
 
 	if _battery_bar:
 		_battery_bar.value = GameState.flashlight_battery
@@ -126,8 +171,61 @@ func _build_overlay() -> void:
 	add_child(rect)
 
 
+func _build_letterbox_and_night_card() -> void:
+	_letter_top = ColorRect.new()
+	_letter_top.color = Color.BLACK
+	_letter_top.anchor_left = 0.0
+	_letter_top.anchor_right = 1.0
+	_letter_top.anchor_top = 0.0
+	_letter_top.anchor_bottom = 0.10
+	_letter_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_letter_top.visible = false
+	add_child(_letter_top)
+
+	_letter_bot = ColorRect.new()
+	_letter_bot.color = Color.BLACK
+	_letter_bot.anchor_left = 0.0
+	_letter_bot.anchor_right = 1.0
+	_letter_bot.anchor_top = 0.90
+	_letter_bot.anchor_bottom = 1.0
+	_letter_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_letter_bot.visible = false
+	add_child(_letter_bot)
+
+	_night_card = Control.new()
+	_night_card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_night_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_night_card.visible = false
+	add_child(_night_card)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.0, 0.96)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_night_card.add_child(bg)
+
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_CENTER)
+	vb.position = Vector2(-340, -90)
+	vb.custom_minimum_size = Vector2(680, 180)
+	vb.add_theme_constant_override("separation", 14)
+	_night_card.add_child(vb)
+
+	_night_card_title = Label.new()
+	_night_card_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_night_card_title.add_theme_font_size_override("font_size", 54)
+	_night_card_title.add_theme_color_override("font_color", Color(0.88, 0.18, 0.16))
+	vb.add_child(_night_card_title)
+
+	_night_card_sub = Label.new()
+	_night_card_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_night_card_sub.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_night_card_sub.add_theme_font_size_override("font_size", 18)
+	_night_card_sub.add_theme_color_override("font_color", Color(0.92, 0.86, 0.78))
+	vb.add_child(_night_card_sub)
+
+
 func _build_look_zone() -> void:
-	# Right-half invisible touch surface for smooth Android swipe-to-look camera
 	var look_area := Control.new()
 	look_area.anchor_left = 0.38
 	look_area.anchor_right = 1.0
@@ -156,7 +254,6 @@ func _build_gameplay_hud() -> void:
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hud_root)
 
-	# Crosshair dot
 	_crosshair = ColorRect.new()
 	_crosshair.color = Color(1, 0.92, 0.72, 0.8)
 	_crosshair.size = Vector2(6, 6)
@@ -165,7 +262,6 @@ func _build_gameplay_hud() -> void:
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_crosshair)
 
-	# Top-left status bar (Night, Objective, Torch Battery, Ammo)
 	var top_left := VBoxContainer.new()
 	top_left.position = Vector2(20, 14)
 	top_left.add_theme_constant_override("separation", 4)
@@ -196,7 +292,6 @@ func _build_gameplay_hud() -> void:
 	_ammo_label.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
 	top_left.add_child(_ammo_label)
 
-	# Top-right Diary & Pause buttons
 	var top_right := HBoxContainer.new()
 	top_right.anchor_left = 1.0
 	top_right.anchor_right = 1.0
@@ -214,7 +309,6 @@ func _build_gameplay_hud() -> void:
 	pause_btn.pressed.connect(_toggle_pause)
 	top_right.add_child(pause_btn)
 
-	# Bottom-left Floating Virtual Joystick
 	var joy := TouchJoystick.new()
 	joy.anchor_top = 1.0
 	joy.anchor_bottom = 1.0
@@ -228,7 +322,6 @@ func _build_gameplay_hud() -> void:
 	)
 	_hud_root.add_child(joy)
 
-	# Center contextual Interact prompt button (big easy tap on Android!)
 	_prompt_btn = _make_btn("", Vector2(260, 52), Color(0.68, 0.42, 0.14, 0.92))
 	_prompt_btn.anchor_left = 0.5
 	_prompt_btn.anchor_right = 0.5
@@ -243,7 +336,6 @@ func _build_gameplay_hud() -> void:
 	)
 	_hud_root.add_child(_prompt_btn)
 
-	# Bottom-right Action Button Cluster (Android thumb ergonomics)
 	var right_cluster := Control.new()
 	right_cluster.anchor_left = 1.0
 	right_cluster.anchor_right = 1.0
@@ -312,7 +404,6 @@ func _build_gameplay_hud() -> void:
 	)
 	right_cluster.add_child(drop_btn)
 
-	# Bottom-center Inventory Hotbar (5 slots)
 	var bar := HBoxContainer.new()
 	bar.anchor_left = 0.5
 	bar.anchor_right = 0.5
@@ -335,7 +426,6 @@ func _build_gameplay_hud() -> void:
 		bar.add_child(sb)
 		_slot_buttons.append(sb)
 
-	# Cutscene skip bar
 	_cutscene_bar = Control.new()
 	_cutscene_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_cutscene_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -406,13 +496,11 @@ func _build_subtitles_and_toast() -> void:
 
 
 func _build_modals() -> void:
-	# Keypad modal
 	_keypad = KeypadUI.new()
 	_keypad.set_anchors_preset(Control.PRESET_CENTER)
 	_keypad.position -= Vector2(150, 190)
 	add_child(_keypad)
 
-	# Notes Diary modal
 	_diary_panel = _make_modal_panel(Vector2(660, 420))
 	var dvb := VBoxContainer.new()
 	dvb.add_theme_constant_override("separation", 10)
@@ -440,7 +528,6 @@ func _build_modals() -> void:
 	dvb.add_child(dclose)
 	add_child(_diary_panel)
 
-	# Pause modal
 	_pause_panel = _make_modal_panel(Vector2(380, 320))
 	var pvb := VBoxContainer.new()
 	pvb.add_theme_constant_override("separation", 14)
@@ -470,7 +557,6 @@ func _build_modals() -> void:
 	pvb.add_child(mn_b)
 	add_child(_pause_panel)
 
-	# Ending / Game Over modal
 	_end_panel = _make_modal_panel(Vector2(580, 340))
 	var evb := VBoxContainer.new()
 	evb.add_theme_constant_override("separation", 14)

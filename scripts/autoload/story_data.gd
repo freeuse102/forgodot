@@ -115,15 +115,29 @@ func get_intro_cutscene() -> Array[Dictionary]:
 func get_night_wakeup_lines(night: int) -> Dictionary:
 	match night:
 		2:
-			return {"speaker": "Aarav", "text": "Raat 2... Dadi ne mujhe pakad liya tha! Zyada waqt nahi bacha."}
+			return {"speaker": "Aarav", "text": "Raat 2... Sar phat raha hai. Dadi ne mujhe wapas is kamre mein phenk diya!"}
 		3:
-			return {"speaker": "Aarav", "text": "Raat 3... Har baar chot badh rahi hai. Shor bilkul mat karna!"}
+			return {"speaker": "Aarav", "text": "Raat 3... Chot gehri hai. Is baar crouch karke chalo aur shor mat karna!"}
 		4:
-			return {"speaker": "Aarav", "text": "Raat 4... Yeh shaayad aakhiri mauka ho. Bed ya almari mein chhupna."}
+			return {"speaker": "Aarav", "text": "Raat 4... Yeh shaayad aakhiri mauka hai. Bed ya Almari mein chhupna."}
 		5:
-			return {"speaker": "Aarav", "text": "AAKHIRI RAAT (5/5)! Agar aaj pakde gaye toh sab khatam..."}
+			return {"speaker": "Aarav", "text": "AAKHIRI RAAT (5/5)! Aaj agar Dadi ne pakda toh sab khatam..."}
 		_:
-			return {"speaker": "Aarav", "text": "Raat 1... Mujhe Guest Room se bahar nikal kar rasta dhoondhna hai."}
+			return {"speaker": "Aarav", "text": "Raat 1... Mujhe is Guest Room se nikal kar apne bhai Rohan ko dhoondhna hai!"}
+
+
+func get_faint_card_line(night: int) -> String:
+	match night:
+		2:
+			return "Dadi ke hamle se tum behosh ho gaye... Aankh khuli toh wahi purana Guest Room."
+		3:
+			return "Behoshi ke baad phir wahi kamra... Dadi neeche ghoom rahi hai!"
+		4:
+			return "Jism kaamp raha hai... Sirf 2 raatein bachi hain!"
+		5:
+			return "Yeh tumhari AAKHIRI RAAT hai. Bahut sambhal kar nikalna..."
+		_:
+			return "Raat ka kohra gehra hai..."
 
 
 func get_ending_cutscene(ending_id: String) -> Array[Dictionary]:

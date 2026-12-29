@@ -182,7 +182,7 @@ func interact(_player: Node) -> void:
 				completed = true
 				if linked_visual:
 					linked_visual.visible = true
-				AudioManager.play_sfx("ending_chord", -9.0, 0.9)
+				AudioManager.play_sfx("ritual_magic", -4.0, 0.95)
 				GameState.toast_requested.emit("Rohan ka Locket Altar par rakh diya!")
 				_check_ritual_complete()
 			else:
@@ -194,7 +194,7 @@ func interact(_player: Node) -> void:
 				completed = true
 				if linked_visual:
 					linked_visual.visible = true
-				AudioManager.play_sfx("ending_chord", -8.0, 1.05)
+				AudioManager.play_sfx("ritual_magic", -3.5, 1.1)
 				GameState.toast_requested.emit("Purana Diya jal utha!")
 				_check_ritual_complete()
 			else:

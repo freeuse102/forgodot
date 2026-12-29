@@ -1,39 +1,55 @@
 class_name DadiAI
 extends CharacterBody3D
 
-## Granny-style multi-floor hunter AI using a deterministic waypoint graph spanning
-## Basement, Ground Floor, First Floor, and Backyard — zero NavMesh baking failures!
+## Upgraded Granny ("Dadi") AI:
+## - Real CharacterBody3D physics (move_and_slide + gravity + floor snap) — ZERO wall/railing clipping!
+## - Strict doorway/stairway BFS navigation graph + line-of-sight wall check before direct chasing!
+## - Real CC0 Quaternius skeletal GLB (dadi.glb) with procedural horror bone animation:
+##   hunched creepy walk, stalk/run, overhead cane ATTACK SLAM, stunned collapse, and cutscene poses!
+## - Attached Poly Haven lantern.glb & gnarled wooden cane on Hand.L / Hand.R BoneAttachment3D!
 
 signal player_caught()
 signal danger_updated(danger: float, chasing: bool)
 
-enum State { PATROL, INVESTIGATE, CHASE, SEARCH, STUNNED }
+enum State { PATROL, INVESTIGATE, CHASE, SEARCH, STUNNED, ATTACKING, CUTSCENE }
+
+const GRAVITY := 18.0
 
 var state: State = State.PATROL
 var player: PlayerController = null
 
-# Waypoint graph: id -> { "pos": Vector3, "links": Array[String] }
 var waypoints: Dictionary = {}
 var _current_path: Array[Vector3] = []
 var _path_idx: int = 0
 var _target_node_id: String = ""
 var _state_timer: float = 0.0
 var _stun_timer: float = 0.0
+var _attack_timer: float = 0.0
 var _step_timer: float = 0.0
-var _walk_bob: float = 0.0
+var _anim_t: float = 0.0
 var _last_seen_pos: Vector3 = Vector3.ZERO
 var _catch_cooldown: float = 0.0
+var _stuck_timer: float = 0.0
+var _stuck_check_pos: Vector3 = Vector3.ZERO
+var _door_check_timer: float = 0.0
 
 var _visual_root: Node3D
-var _lantern_light: OmniLight3D
-var _left_leg: Node3D
-var _right_leg: Node3D
-var _head_node: Node3D
+var _skeleton: Skeleton3D
+var _lantern_light: FlickeringLight
+var _bone_idx: Dictionary = {}
+var _base_rot: Dictionary = {}
+var _cutscene_anim: String = "idle"
+var _attack_anim_phase: float = 0.0
 
 
 func _ready() -> void:
 	add_to_group("dadi")
-	_build_dadi_mesh()
+	floor_max_angle = deg_to_rad(52.0)
+	floor_snap_length = 0.45
+	safe_margin = 0.05
+	collision_layer = 4
+	collision_mask = 1
+	_build_dadi_model()
 
 
 func setup_ai(p: PlayerController, wp_graph: Dictionary, start_wp: String) -> void:
@@ -42,115 +58,159 @@ func setup_ai(p: PlayerController, wp_graph: Dictionary, start_wp: String) -> vo
 	_target_node_id = start_wp
 	if waypoints.has(start_wp):
 		global_position = waypoints[start_wp]["pos"]
+	_stuck_check_pos = global_position
 	_pick_new_patrol_target()
 
 
-func _build_dadi_mesh() -> void:
+func get_face_world_pos() -> Vector3:
+	return global_position + Vector3(0, 1.56, 0) + Vector3(sin(rotation.y), 0, cos(rotation.y)) * 0.14
+
+
+func enter_cutscene_pose(world_pos: Vector3, yaw_rad: float, anim_mode: String = "idle") -> void:
+	state = State.CUTSCENE
+	_cutscene_anim = anim_mode
+	global_position = world_pos
+	rotation.y = yaw_rad
+	velocity = Vector3.ZERO
+
+
+func exit_cutscene_to_patrol(wp_id: String) -> void:
+	state = State.PATROL
+	_attack_anim_phase = 0.0
+	_catch_cooldown = 4.5
+	reset_for_new_night(wp_id)
+
+
+func begin_attack_animation(face_target_pos: Vector3) -> void:
+	state = State.ATTACKING
+	_attack_timer = 1.65
+	_attack_anim_phase = 0.0
+	velocity = Vector3.ZERO
+	# Step gently in front of player (ray-checked so never clipped inside a wall)
+	var to_d := global_position - face_target_pos
+	to_d.y = 0.0
+	if to_d.length() < 0.1:
+		to_d = Vector3(0, 0, 1)
+	var desired := face_target_pos + to_d.normalized() * 1.15
+	desired.y = face_target_pos.y
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(face_target_pos + Vector3(0, 1.0, 0), desired + Vector3(0, 1.0, 0))
+	q.exclude = [self, player]
+	var hit := space.intersect_ray(q)
+	if not hit.is_empty():
+		desired = hit["position"] - to_d.normalized() * 0.35
+		desired.y = face_target_pos.y
+	global_position = desired
+	rotation.y = atan2(face_target_pos.x - global_position.x, face_target_pos.z - global_position.z)
+	if _lantern_light:
+		_lantern_light.light_energy = 3.2
+
+
+func _build_dadi_model() -> void:
 	_visual_root = Node3D.new()
 	add_child(_visual_root)
 
-	var saree_mat := TextureFactory.get_solid(Color(0.24, 0.09, 0.11), 0.92, 0.0)
-	var shawl_mat := TextureFactory.get_solid(Color(0.14, 0.12, 0.11), 0.95, 0.0)
-	var skin_mat := TextureFactory.get_solid(Color(0.56, 0.50, 0.44), 0.85, 0.0)
-	var hair_mat := TextureFactory.get_solid(Color(0.76, 0.75, 0.72), 0.95, 0.0)
-	var eye_mat := TextureFactory.get_solid(Color(1.0, 0.9, 0.55), 0.1, 0.0, Color(1.0, 0.25, 0.12), 4.0)
-	var wood_mat := TextureFactory.get_pbr("wood_wall_old", Vector3(1, 1, 1), 0.8)
+	var ps := ModelLibrary.load_scene("res://assets/models/char/dadi.glb")
+	if ps == null:
+		return
+	var holder := ModelLibrary.spawn_prop(_visual_root, "res://assets/models/char/dadi.glb", Vector3.ZERO, 1.72, Vector3.ZERO, 0.0, true, true, true)
+	if holder == null:
+		return
 
-	# Skirt / saree lower dress
-	var dress := MeshInstance3D.new()
-	var dm := CylinderMesh.new()
-	dm.top_radius = 0.24
-	dm.bottom_radius = 0.36
-	dm.height = 1.05
-	dress.mesh = dm
-	dress.material_override = saree_mat
-	dress.position = Vector3(0, 0.56, 0)
-	_visual_root.add_child(dress)
+	_recolor_dadi_horror(holder)
+	_skeleton = ModelLibrary.find_skeleton(holder)
+	if _skeleton:
+		var track_bones := [
+			"Hips", "Abdomen", "Torso", "Chest", "Neck", "Head",
+			"UpperArm.L", "LowerArm.L", "Hand.L",
+			"UpperArm.R", "LowerArm.R", "Hand.R",
+			"UpperLeg.L", "LowerLeg.L", "Foot.L",
+			"UpperLeg.R", "LowerLeg.R", "Foot.R"
+		]
+		for bn in track_bones:
+			var idx := _skeleton.find_bone(bn)
+			if idx >= 0:
+				_bone_idx[bn] = idx
+				_base_rot[bn] = _skeleton.get_bone_pose_rotation(idx)
 
-	# Legs (subtle sway)
-	_left_leg = Node3D.new()
-	_left_leg.position = Vector3(-0.1, 0.22, 0)
-	_right_leg = Node3D.new()
-	_right_leg.position = Vector3(0.1, 0.22, 0)
-	_visual_root.add_child(_left_leg)
-	_visual_root.add_child(_right_leg)
+		# Attach gnarled wooden club/cane to right hand
+		if _skeleton.find_bone("Hand.R") >= 0:
+			var ba_r := BoneAttachment3D.new()
+			ba_r.bone_name = "Hand.R"
+			_skeleton.add_child(ba_r)
+			var cane := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.036
+			cm.bottom_radius = 0.022
+			cm.height = 0.92
+			cane.mesh = cm
+			cane.material_override = TextureFactory.get_pbr("wood_wall_old", Vector3(1, 2, 1), 0.85, 0.0, Color(0.55, 0.42, 0.34))
+			cane.position = Vector3(0.0, 0.34, 0.08)
+			cane.rotation_degrees = Vector3(15, 0, 0)
+			ba_r.add_child(cane)
 
-	# Hunched torso + shawl
-	var torso := MeshInstance3D.new()
-	var tm := BoxMesh.new()
-	tm.size = Vector3(0.46, 0.58, 0.32)
-	torso.mesh = tm
-	torso.material_override = shawl_mat
-	torso.position = Vector3(0, 1.24, 0.06)
-	torso.rotation_degrees = Vector3(18, 0, 0)
-	_visual_root.add_child(torso)
+		# Attach real Poly Haven Lantern GLB + flickering red-orange light to left hand
+		if _skeleton.find_bone("Hand.L") >= 0:
+			var ba_l := BoneAttachment3D.new()
+			ba_l.bone_name = "Hand.L"
+			_skeleton.add_child(ba_l)
+			ModelLibrary.spawn_prop(ba_l, "res://assets/models/ph/lantern.glb", Vector3(0.0, -0.18, 0.08), 0.34, Vector3(0, 0, 0), 0.0, false, false, true)
+			_lantern_light = FlickeringLight.new()
+			_lantern_light.position = Vector3(0.0, -0.18, 0.14)
+			_lantern_light.light_color = Color(1.0, 0.40, 0.16)
+			_lantern_light.light_energy = 2.1
+			_lantern_light.omni_range = 8.2
+			_lantern_light.omni_attenuation = 1.55
+			_lantern_light.base_energy = 2.1
+			ba_l.add_child(_lantern_light)
 
-	# Head
-	_head_node = Node3D.new()
-	_head_node.position = Vector3(0, 1.60, 0.14)
-	_visual_root.add_child(_head_node)
+		# Glowing haunted eyes attached to Head bone
+		if _skeleton.find_bone("Head") >= 0:
+			var ba_h := BoneAttachment3D.new()
+			ba_h.bone_name = "Head"
+			_skeleton.add_child(ba_h)
+			var eye_mat := TextureFactory.get_solid(Color(1.0, 0.9, 0.4), 0.1, 0.0, Color(1.0, 0.22, 0.08), 5.0)
+			for sx in [-0.045, 0.045]:
+				var eye := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.017
+				sm.height = 0.034
+				eye.mesh = sm
+				eye.material_override = eye_mat
+				eye.position = Vector3(sx, 0.10, 0.11)
+				ba_h.add_child(eye)
 
-	var skull := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.155
-	sm.height = 0.33
-	skull.mesh = sm
-	skull.material_override = skin_mat
-	_head_node.add_child(skull)
 
-	# White hair bun
-	var bun := MeshInstance3D.new()
-	var bm := SphereMesh.new()
-	bm.radius = 0.11
-	bm.height = 0.20
-	bun.mesh = bm
-	bun.material_override = hair_mat
-	bun.position = Vector3(0, 0.06, -0.14)
-	_head_node.add_child(bun)
-
-	# Glowing eerie eyes
-	for sx in [-0.055, 0.055]:
-		var eye := MeshInstance3D.new()
-		var em := SphereMesh.new()
-		em.radius = 0.025
-		em.height = 0.05
-		eye.mesh = em
-		eye.material_override = eye_mat
-		eye.position = Vector3(sx, 0.02, 0.135)
-		_head_node.add_child(eye)
-
-	# Right arm holding wooden cane/club
-	var cane := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.028
-	cm.bottom_radius = 0.036
-	cm.height = 0.95
-	cane.mesh = cm
-	cane.material_override = wood_mat
-	cane.position = Vector3(0.32, 0.88, 0.28)
-	cane.rotation_degrees = Vector3(-42, 0, -10)
-	_visual_root.add_child(cane)
-
-	# Left arm holding eerie flickering lantern
-	var lantern := MeshInstance3D.new()
-	var lm := BoxMesh.new()
-	lm.size = Vector3(0.12, 0.20, 0.12)
-	lantern.mesh = lm
-	lantern.material_override = TextureFactory.get_solid(Color(1.0, 0.55, 0.2), 0.2, 0.1, Color(1.0, 0.35, 0.08), 3.0)
-	lantern.position = Vector3(-0.33, 1.05, 0.28)
-	_visual_root.add_child(lantern)
-
-	_lantern_light = FlickeringLight.new()
-	_lantern_light.position = Vector3(-0.33, 1.05, 0.32)
-	_lantern_light.light_color = Color(1.0, 0.42, 0.18)
-	_lantern_light.light_energy = 1.9
-	_lantern_light.omni_range = 7.5
-	_lantern_light.omni_attenuation = 1.6
-	_visual_root.add_child(_lantern_light)
+func _recolor_dadi_horror(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh:
+			for si in range(mi.mesh.get_surface_count()):
+				var mat := mi.mesh.surface_get_material(si)
+				if mat is StandardMaterial3D:
+					var nm := (mat as StandardMaterial3D).resource_name.to_lower()
+					var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					if "skin" in nm:
+						dup.albedo_color = Color(0.56, 0.54, 0.49) # corpse-pale aged skin
+						dup.roughness = 0.9
+					elif "hair" in nm or "white" in nm:
+						dup.albedo_color = Color(0.76, 0.76, 0.74) # ghostly silver-white hair
+						dup.roughness = 0.95
+					elif "darkbrown" in nm or "brown" in nm or "lightbrown" in nm:
+						dup.albedo_color = Color(0.24, 0.07, 0.08) # dark blood-maroon saree/shawl
+						dup.roughness = 0.94
+					elif "black" in nm:
+						dup.albedo_color = Color(0.11, 0.09, 0.10)
+						dup.roughness = 0.95
+					elif "gold" in nm:
+						dup.albedo_color = Color(0.45, 0.34, 0.14)
+					mi.set_surface_override_material(si, dup)
+	for c in node.get_children():
+		_recolor_dadi_horror(c)
 
 
 func on_sound_heard(sound_pos: Vector3, radius: float, tag: String = "") -> void:
-	if state == State.STUNNED or GameState.difficulty == GameState.Difficulty.PRACTICE:
+	if state in [State.STUNNED, State.ATTACKING, State.CUTSCENE] or GameState.difficulty == GameState.Difficulty.PRACTICE:
 		return
 	var dist := global_position.distance_to(sound_pos)
 	if dist <= radius and state != State.CHASE:
@@ -163,7 +223,7 @@ func on_sound_heard(sound_pos: Vector3, radius: float, tag: String = "") -> void
 
 
 func did_see_player_hide(hide_pos: Vector3) -> bool:
-	if state == State.STUNNED:
+	if state in [State.STUNNED, State.ATTACKING, State.CUTSCENE]:
 		return false
 	return _can_see_point(hide_pos, 11.0)
 
@@ -172,22 +232,40 @@ func stun_for(seconds: float) -> void:
 	state = State.STUNNED
 	_stun_timer = seconds
 	velocity = Vector3.ZERO
+	AudioManager.play_sfx("dadi_groan", -3.0, 0.85)
 	danger_updated.emit(0.0, false)
 
 
 func reset_for_new_night(wp_id: String) -> void:
 	state = State.PATROL
 	_stun_timer = 0.0
-	_catch_cooldown = 3.0
+	_attack_timer = 0.0
+	_catch_cooldown = 6.0
 	_visual_root.rotation_degrees = Vector3.ZERO
 	_visual_root.position = Vector3.ZERO
+	if _lantern_light:
+		_lantern_light.light_energy = 2.1
 	if waypoints.has(wp_id):
 		global_position = waypoints[wp_id]["pos"]
 		_target_node_id = wp_id
+	_stuck_check_pos = global_position
+	_stuck_timer = 0.0
 	_pick_new_patrol_target()
 
 
 func _physics_process(delta: float) -> void:
+	_anim_t += delta
+
+	if state == State.CUTSCENE:
+		_update_skeleton_pose(delta, 0.0, _cutscene_anim)
+		return
+
+	if state == State.ATTACKING:
+		_attack_timer -= delta
+		_attack_anim_phase += delta
+		_update_skeleton_pose(delta, 0.0, "attack")
+		return
+
 	if GameState.is_cutscene or GameState.is_paused or player == null:
 		return
 
@@ -196,16 +274,20 @@ func _physics_process(delta: float) -> void:
 
 	if GameState.difficulty == GameState.Difficulty.PRACTICE:
 		danger_updated.emit(0.0, false)
+		_update_skeleton_pose(delta, 0.0, "idle")
 		return
 
 	if state == State.STUNNED:
 		_stun_timer -= delta
-		_visual_root.rotation_degrees.x = lerpf(_visual_root.rotation_degrees.x, -86.0, delta * 6.0)
-		_visual_root.position.y = lerpf(_visual_root.position.y, 0.2, delta * 6.0)
-		_lantern_light.light_energy = 0.3
+		_visual_root.rotation_degrees.x = lerpf(_visual_root.rotation_degrees.x, -84.0, delta * 5.0)
+		_visual_root.position.y = lerpf(_visual_root.position.y, 0.25, delta * 5.0)
+		if _lantern_light:
+			_lantern_light.light_energy = 0.35
+		_update_skeleton_pose(delta, 0.0, "stunned")
 		if _stun_timer <= 0.0:
 			state = State.PATROL
-			_lantern_light.light_energy = 1.9
+			if _lantern_light:
+				_lantern_light.light_energy = 2.1
 			_pick_new_patrol_target()
 			GameState.toast_requested.emit("Khabardaar! Dadi phir se hosh mein aa gayi!")
 		return
@@ -219,12 +301,11 @@ func _physics_process(delta: float) -> void:
 		var sight_range := 14.5 if GameState.flashlight_on else 9.5
 		if GameState.difficulty == GameState.Difficulty.HARD:
 			sight_range += 3.0
-		sees_player = _can_see_point(player.global_position + Vector3(0, 1.1, 0), sight_range)
+		sees_player = _can_see_point(player.global_position + Vector3(0, 1.15, 0), sight_range)
 
-	# State transitions
 	if sees_player:
 		if state != State.CHASE:
-			AudioManager.play_sfx("whisper", -5.0, 0.85)
+			AudioManager.play_sfx("dadi_laugh" if randf() < 0.45 else "dadi_groan", -5.0, randf_range(0.85, 1.0))
 		state = State.CHASE
 		_last_seen_pos = player.global_position
 		_state_timer = 5.5
@@ -232,96 +313,203 @@ func _physics_process(delta: float) -> void:
 		_state_timer -= delta
 		if _state_timer <= 0.0:
 			state = State.SEARCH
-			_state_timer = 6.0
+			_state_timer = 5.5
 			_build_path_to_position(_last_seen_pos)
 
-	# Danger tension value for heartbeat/vignette
 	var danger := clampf(1.0 - (dist_to_player / 18.0), 0.0, 1.0)
 	if state == State.CHASE:
-		danger = maxf(danger, 0.72)
+		danger = maxf(danger, 0.76)
 	danger_updated.emit(danger, state == State.CHASE)
 
-	# Movement decision
 	var base_spd := GameState.get_dadi_speed()
-	var move_target := global_position
 	var spd := base_spd * 0.65
+	var move_target := global_position
+	var pose_mode := "walk"
 
 	match state:
 		State.CHASE:
-			spd = base_spd * 1.05
-			if absf(global_position.y - player.global_position.y) < 1.8:
+			spd = base_spd * 1.08
+			pose_mode = "run"
+			var same_floor := absf(global_position.y - player.global_position.y) < 0.9
+			var direct_clear := same_floor and _has_clear_body_line(player.global_position)
+			if direct_clear:
 				move_target = player.global_position
 			else:
-				# Different floor: path via stairs!
-				if _current_path.is_empty() or randf() < 0.04:
+				if _current_path.is_empty() or _path_idx >= _current_path.size() or randf() < 0.05:
 					_build_path_to_position(player.global_position)
 				move_target = _get_next_path_point()
 		State.INVESTIGATE:
-			spd = base_spd * 0.86
+			spd = base_spd * 0.85
 			_state_timer -= delta
 			move_target = _get_next_path_point()
-			if _state_timer <= 0.0 or global_position.distance_to(_last_seen_pos) < 1.6:
+			if _state_timer <= 0.0 or global_position.distance_to(_last_seen_pos) < 1.35:
 				state = State.SEARCH
-				_state_timer = 4.5
+				_state_timer = 4.2
 		State.SEARCH:
-			spd = base_spd * 0.5
+			spd = 0.0
+			pose_mode = "idle"
 			_state_timer -= delta
-			rotation.y += sin(_state_timer * 2.5) * delta * 1.8
+			rotation.y += sin(_state_timer * 2.4) * delta * 1.9
 			if _state_timer <= 0.0:
 				state = State.PATROL
 				_pick_new_patrol_target()
 		State.PATROL:
-			spd = base_spd * 0.66
+			spd = base_spd * 0.68
 			move_target = _get_next_path_point()
 			if _current_path.is_empty() or _path_idx >= _current_path.size():
 				_pick_new_patrol_target()
 
-	# Move smoothly toward target (also transitions Y across stairs cleanly!)
-	if state != State.SEARCH:
+	# REAL CharacterBody3D physics movement with move_and_slide() — CANNOT pass through walls or railings!
+	var move_horiz := Vector3.ZERO
+	if spd > 0.01:
 		var delta_pos := move_target - global_position
 		var horiz := Vector3(delta_pos.x, 0, delta_pos.z)
 		var dist_h := horiz.length()
-		if dist_h > 0.25:
+		var dist_y := absf(delta_pos.y)
+		if dist_h <= 0.48 and dist_y <= 1.25:
+			if _path_idx < _current_path.size():
+				_path_idx += 1
+		elif dist_h > 0.08:
 			var dir := horiz / dist_h
-			global_position.x += dir.x * spd * delta
-			global_position.z += dir.z * spd * delta
-			# Smooth vertical interpolation so Dadi glides naturally up/down stair ramps
-			global_position.y = lerpf(global_position.y, move_target.y, minf(1.0, delta * 3.8))
+			move_horiz = dir * spd
 			var target_yaw := atan2(dir.x, dir.z)
-			rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, delta * 6.0))
+			rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, delta * 7.0))
 
-			# Creepy limping bob
-			_walk_bob += delta * (9.5 if state == State.CHASE else 6.0)
-			_visual_root.position.y = absf(sin(_walk_bob)) * 0.06
-			_visual_root.rotation_degrees.z = sin(_walk_bob * 0.5) * 4.5
-			_step_timer -= delta
-			if _step_timer <= 0.0 and dist_to_player < 15.0:
-				_step_timer = 0.42 if state == State.CHASE else 0.72
-				var vol := lerpf(-6.0, -24.0, clampf(dist_to_player / 15.0, 0.0, 1.0))
-				AudioManager.play_sfx("footstep", vol, 0.62)
-		elif _path_idx < _current_path.size():
-			_path_idx += 1
+	velocity.x = lerpf(velocity.x, move_horiz.x, minf(1.0, delta * 9.0))
+	velocity.z = lerpf(velocity.z, move_horiz.z, minf(1.0, delta * 9.0))
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	elif velocity.y < 0.0:
+		velocity.y = -0.6
 
-	# Open unlocked doors near Dadi
-	if _step_timer < 0.05:
+	move_and_slide()
+
+	# Actual horizontal speed for animation & footsteps
+	var actual_spd := Vector2(velocity.x, velocity.z).length()
+	if actual_spd > 0.25:
+		_step_timer -= delta
+		if _step_timer <= 0.0 and dist_to_player < 17.0:
+			_step_timer = 0.40 if state == State.CHASE else 0.72
+			var vol := lerpf(-6.0, -24.0, clampf(dist_to_player / 17.0, 0.0, 1.0))
+			var surf := "stone" if global_position.y < -1.5 else ("grass" if global_position.z < -10.3 else "wood_walk")
+			AudioManager.play_step(surf, vol, 0.78 if state != State.CHASE else 0.9)
+	else:
+		pose_mode = "idle" if spd <= 0.01 else pose_mode
+
+	# Stuck recovery if Dadi gets wedged behind a chair or corner
+	if spd > 0.5:
+		_stuck_timer += delta
+		if _stuck_timer >= 0.75:
+			if global_position.distance_to(_stuck_check_pos) < 0.22:
+				_pick_new_patrol_target()
+			_stuck_check_pos = global_position
+			_stuck_timer = 0.0
+	else:
+		_stuck_timer = 0.0
+
+	# Automatically swing open unlocked doors BEFORE touching them
+	_door_check_timer -= delta
+	if _door_check_timer <= 0.0:
+		_door_check_timer = 0.22
 		for node in get_tree().get_nodes_in_group("interactable"):
-			if node is HaveliDoor and global_position.distance_to(node.global_position) < 2.2:
+			if node is HaveliDoor and global_position.distance_to(node.global_position) < 2.55:
 				node.force_open_by_ai()
+
+	_update_skeleton_pose(delta, actual_spd, pose_mode)
 
 	# Catch check
 	if _catch_cooldown <= 0.0 and not player.is_hiding_safe():
-		if dist_to_player < 1.55 and absf(global_position.y - player.global_position.y) < 1.6:
-			_catch_cooldown = 4.0
+		if dist_to_player < 1.65 and absf(global_position.y - player.global_position.y) < 1.45:
+			_catch_cooldown = 6.0
 			player_caught.emit()
 
 
+func _update_skeleton_pose(delta: float, horiz_spd: float, mode: String) -> void:
+	if _skeleton == null:
+		return
+	var s := _skeleton
+	var t := _anim_t
+
+	if mode == "attack":
+		# Terrifying overhead raise -> violent slam down!
+		var p := _attack_anim_phase
+		var arm_pitch := -1.85 if p < 0.35 else lerpf(-1.85, 0.85, clampf((p - 0.35) / 0.16, 0.0, 1.0))
+		var torso_lean := -0.22 if p < 0.35 else lerpf(-0.22, 0.48, clampf((p - 0.35) / 0.16, 0.0, 1.0))
+		_apply_bone_euler(s, "Chest", Vector3(torso_lean, 0, sin(t * 25.0) * 0.06), delta * 18.0)
+		_apply_bone_euler(s, "Head", Vector3(-0.1, sin(t * 30.0) * 0.12, 0.12), delta * 18.0)
+		_apply_bone_euler(s, "UpperArm.R", Vector3(arm_pitch, 0.1, 0.25), delta * 24.0)
+		_apply_bone_euler(s, "LowerArm.R", Vector3(-0.35 if p < 0.35 else 0.1, 0, 0), delta * 24.0)
+		_apply_bone_euler(s, "UpperArm.L", Vector3(-0.85, 0, -0.22), delta * 14.0)
+		return
+
+	if mode == "stunned":
+		_apply_bone_euler(s, "Chest", Vector3(0.15, 0, 0), delta * 8.0)
+		_apply_bone_euler(s, "UpperArm.R", Vector3(-0.4, 0, 0.65), delta * 8.0)
+		_apply_bone_euler(s, "UpperArm.L", Vector3(-0.4, 0, -0.65), delta * 8.0)
+		_apply_bone_euler(s, "UpperLeg.L", Vector3(-0.45, 0, 0), delta * 8.0)
+		_apply_bone_euler(s, "UpperLeg.R", Vector3(-0.35, 0, 0), delta * 8.0)
+		return
+
+	if mode == "wave":
+		_apply_bone_euler(s, "UpperArm.R", Vector3(-1.3, 0, 0.3 + sin(t * 7.0) * 0.4), delta * 10.0)
+		return
+
+	var moving := horiz_spd > 0.25
+	var cycle_spd := 9.2 if mode == "run" else 5.2
+	var ph := t * cycle_spd
+	var leg_amp := (0.62 if mode == "run" else 0.42) if moving else 0.0
+	var hunch := 0.34 if mode == "run" else 0.24
+
+	# Hunched spine + creepy head tilt
+	_apply_bone_euler(s, "Abdomen", Vector3(hunch * 0.5, 0, sin(ph) * (0.04 if moving else 0.0)), delta * 9.0)
+	_apply_bone_euler(s, "Chest", Vector3(hunch, sin(ph) * (0.06 if moving else 0.0), 0.0), delta * 9.0)
+	_apply_bone_euler(s, "Head", Vector3(-0.18, sin(t * 1.9) * 0.16, 0.14 + sin(t * 0.9) * 0.08), delta * 7.0)
+
+	# Alternating limping legs
+	_apply_bone_euler(s, "UpperLeg.L", Vector3(sin(ph) * leg_amp, 0, 0), delta * 12.0)
+	_apply_bone_euler(s, "LowerLeg.L", Vector3(maxf(0.0, -sin(ph)) * leg_amp * 0.95, 0, 0), delta * 12.0)
+	_apply_bone_euler(s, "UpperLeg.R", Vector3(-sin(ph) * leg_amp, 0, 0), delta * 12.0)
+	_apply_bone_euler(s, "LowerLeg.R", Vector3(maxf(0.0, sin(ph)) * leg_amp * 0.95, 0, 0), delta * 12.0)
+
+	# Left arm holds flickering lantern steady in front
+	_apply_bone_euler(s, "UpperArm.L", Vector3(-0.92 + sin(ph) * 0.08, 0, -0.18), delta * 10.0)
+	_apply_bone_euler(s, "LowerArm.L", Vector3(-0.52, 0, 0), delta * 10.0)
+
+	# Right arm holds cane ready (raised higher while chasing!)
+	var cane_raise := -1.15 if mode == "run" else (-0.42 + sin(ph) * 0.22)
+	_apply_bone_euler(s, "UpperArm.R", Vector3(cane_raise, 0, 0.18), delta * 10.0)
+	_apply_bone_euler(s, "LowerArm.R", Vector3(-0.35, 0, 0), delta * 10.0)
+
+
+func _apply_bone_euler(s: Skeleton3D, bone_name: String, euler_rad: Vector3, weight: float) -> void:
+	if not _bone_idx.has(bone_name):
+		return
+	var idx: int = _bone_idx[bone_name]
+	var base: Quaternion = _base_rot[bone_name]
+	var delta_q := Quaternion.from_euler(euler_rad)
+	var target := base * delta_q
+	var cur := s.get_bone_pose_rotation(idx)
+	s.set_bone_pose_rotation(idx, cur.slerp(target, minf(1.0, weight)))
+
+
+func _has_clear_body_line(target_pos: Vector3) -> bool:
+	var space := get_world_3d().direct_space_state
+	for y_off in [0.55, 1.2]:
+		var a := global_position + Vector3(0, y_off, 0)
+		var b := target_pos + Vector3(0, y_off, 0)
+		var q := PhysicsRayQueryParameters3D.create(a, b)
+		q.exclude = [self, player]
+		q.collision_mask = 1
+		if not space.intersect_ray(q).is_empty():
+			return false
+	return true
+
+
 func _can_see_point(pt: Vector3, max_dist: float) -> bool:
-	var origin := global_position + Vector3(0, 1.55, 0)
+	var origin := global_position + Vector3(0, 1.52, 0)
 	var to_pt := pt - origin
 	var dist := to_pt.length()
-	if dist > max_dist:
-		return false
-	if absf(to_pt.y) > 2.6:
+	if dist > max_dist or absf(to_pt.y) > 2.4:
 		return false
 	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
 	if dist > 2.5 and fwd.dot(Vector3(to_pt.x, 0, to_pt.z).normalized()) < -0.15:
@@ -329,8 +517,8 @@ func _can_see_point(pt: Vector3, max_dist: float) -> bool:
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(origin, pt)
 	q.exclude = [self, player]
-	var hit := space.intersect_ray(q)
-	return hit.is_empty()
+	q.collision_mask = 1
+	return space.intersect_ray(q).is_empty()
 
 
 func _nearest_waypoint(pos: Vector3) -> String:
@@ -339,7 +527,7 @@ func _nearest_waypoint(pos: Vector3) -> String:
 	for id in waypoints.keys():
 		var wp_pos: Vector3 = waypoints[id]["pos"]
 		var dy := absf(wp_pos.y - pos.y)
-		var d := wp_pos.distance_to(pos) + dy * 2.5
+		var d := wp_pos.distance_to(pos) + dy * 3.0
 		if d < best_d:
 			best_d = d
 			best = id
@@ -361,7 +549,16 @@ func _build_path_to_position(dest: Vector3) -> void:
 	var start_wp := _nearest_waypoint(global_position)
 	var end_wp := _nearest_waypoint(dest)
 	_build_path_between(start_wp, end_wp)
-	_current_path.append(dest)
+	# Append final exact position only if it is on the same floor and directly visible from last waypoint!
+	if not _current_path.is_empty():
+		var last_wp := _current_path[_current_path.size() - 1]
+		if absf(last_wp.y - dest.y) < 0.8:
+			var space := get_world_3d().direct_space_state
+			var q := PhysicsRayQueryParameters3D.create(last_wp + Vector3(0, 0.9, 0), dest + Vector3(0, 0.9, 0))
+			q.exclude = [self, player]
+			q.collision_mask = 1
+			if space.intersect_ray(q).is_empty():
+				_current_path.append(dest)
 
 
 func _build_path_between(start_id: String, end_id: String) -> void:
@@ -369,7 +566,6 @@ func _build_path_between(start_id: String, end_id: String) -> void:
 	_path_idx = 0
 	if start_id.is_empty() or end_id.is_empty() or not waypoints.has(start_id):
 		return
-	# BFS over connected room/stair graph
 	var queue: Array[String] = [start_id]
 	var came_from: Dictionary = {start_id: ""}
 	while not queue.is_empty():
