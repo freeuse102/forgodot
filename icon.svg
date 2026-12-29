@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#3a1212"/>
+      <stop offset="65%" stop-color="#14090a"/>
+      <stop offset="100%" stop-color="#050406"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="55%" r="35%">
+      <stop offset="0%" stop-color="#ffaa44" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#ff4400" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="88" fill="url(#bg)"/>
+  <circle cx="256" cy="280" r="170" fill="url(#glow)"/>
+  <polygon points="96,245 256,110 416,245" fill="#1b110d" stroke="#5b3b28" stroke-width="8"/>
+  <rect x="136" y="240" width="240" height="190" fill="#231610" stroke="#5b3b28" stroke-width="8"/>
+  <rect x="224" y="315" width="64" height="115" rx="6" fill="#0d0806" stroke="#8a5f3c" stroke-width="5"/>
+  <rect x="164" y="275" width="44" height="50" fill="#ffb84d" stroke="#3c2618" stroke-width="4"/>
+  <rect x="304" y="275" width="44" height="50" fill="#ff9933" stroke="#3c2618" stroke-width="4"/>
+  <line x1="186" y1="275" x2="186" y2="325" stroke="#24150e" stroke-width="4"/>
+  <line x1="326" y1="275" x2="326" y2="325" stroke="#24150e" stroke-width="4"/>
+  <circle cx="256" cy="185" r="22" fill="#e83b3b" opacity="0.85"/>
+  <circle cx="249" cy="180" r="4" fill="#fff"/>
+  <circle cx="263" cy="180" r="4" fill="#fff"/>
+  <text x="256" y="476" text-anchor="middle" font-family="serif" font-size="38" font-weight="bold" fill="#e8d0b3" letter-spacing="4">PURANI HAVELI</text>
+</svg>

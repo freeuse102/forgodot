@@ -1,0 +1,26 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/game_controller.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/world/haveli_world.gd" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/dadi.tscn" id="4"]
+[ext_resource type="Script" path="res://scripts/cutscenes/cutscene_director.gd" id="5"]
+[ext_resource type="Script" path="res://scripts/ui/mobile_hud.gd" id="6"]
+
+[node name="Game" type="Node3D"]
+script = ExtResource("1")
+
+[node name="HaveliWorld" type="Node3D" parent="."]
+script = ExtResource("2")
+
+[node name="Player" parent="." instance=ExtResource("3")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8.2, 3.7, 3.8)
+
+[node name="Dadi" parent="." instance=ExtResource("4")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 5.2)
+
+[node name="CutsceneDirector" type="Node3D" parent="."]
+script = ExtResource("5")
+
+[node name="MobileHUD" type="CanvasLayer" parent="."]
+script = ExtResource("6")

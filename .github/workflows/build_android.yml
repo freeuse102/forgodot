@@ -1,0 +1,69 @@
+name: Validate & Build Purani Haveli (Godot 4.7.2)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Validate Godot Project
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.7.2 headless
+        run: |
+          mkdir -p /tmp/godot
+          curl -L --fail -o /tmp/godot/godot.zip "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.7.2-stable_linux.x86_64
+
+      - name: Import and check scripts/scenes
+        run: |
+          /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --editor --quit --path .
+          /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --quit-after 10 --path .
+
+  build-android:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Download Godot 4.7.2 & Android Export Templates
+        run: |
+          mkdir -p /tmp/godot "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          curl -L --fail -o /tmp/godot/godot.zip "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.7.2-stable_linux.x86_64
+          curl -L --fail -o /tmp/godot/templates.tpz "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz"
+          unzip -q /tmp/godot/templates.tpz -d /tmp/godot/templates_tmp
+          mv /tmp/godot/templates_tmp/templates/* "$HOME/.local/share/godot/export_templates/4.7.2.stable/"
+          rm -rf /tmp/godot/templates.tpz /tmp/godot/templates_tmp
+
+      - name: Import resources and export APK
+        run: |
+          mkdir -p build
+          /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --editor --quit --path .
+          /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --export-debug "Android" build/purani_haveli.apk --path .
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: purani-haveli-android-apk
+          path: build/purani_haveli.apk
+          retention-days: 30
